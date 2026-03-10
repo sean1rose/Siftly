@@ -119,6 +119,13 @@ const BOOKMARKLET_SCRIPT = `(async function(){
     if(ic&&ic.tweet_results){
       var t=ic.tweet_results.result;
       if(t){if(t.__typename==='TweetWithVisibilityResults'||t.__typename==='TweetWithVisibilityResult')t=t.tweet||t;addTweet(t);}
+    }else if(ic&&(ic.__typename==='TimelineTimelineItem'||ic.__typename==='TimelineTweet')){
+      if(ic.item_content&&ic.item_content.itemContent&&ic.item_content.itemContent.tweet_results){
+        var tr=ic.item_content.itemContent.tweet_results.result;
+        if(tr){if(tr.__typename==='TweetWithVisibilityResults'||tr.__typename==='TweetWithVisibilityResult')tr=tr.tweet||tr;addTweet(tr);}
+      }
+    }else if(e.legacy&&e.rest_id){
+      addTweet(e);
     }
     if(e.content&&e.content.items)e.content.items.forEach(function(i){processEntry({content:i.item||i});});
   }
@@ -130,7 +137,15 @@ const BOOKMARKLET_SCRIPT = `(async function(){
     return null;
   }
   function processData(d){
+    console.log('[Siftly] Processing GraphQL response, keys:',Object.keys(d).slice(0,10));
     var instr=findInstructions(d,0)||[];
+    console.log('[Siftly] Found instructions:',instr.length);
+    if(instr.length>0){
+      var first=instr[0];
+      var entries=first&&first.entries?first.entries.length:0;
+      var moduleItems=first&&first.moduleItems?first.moduleItems.length:0;
+      console.log('[Siftly] First instruction has entries:',entries,'moduleItems:',moduleItems);
+    }
     instr.forEach(function(i){(i.entries||[]).forEach(processEntry);(i.moduleItems||[]).forEach(processEntry);});
   }
   var autoBtn=document.createElement('button');
@@ -191,19 +206,38 @@ const BOOKMARKLET_SCRIPT = `(async function(){
   document.body.appendChild(btn);
   document.body.appendChild(autoBtn);
   var origFetch=window.fetch;
+  var requestCount=0;
+  var allRequestCount=0;
   window.fetch=async function(){
     var r=await origFetch.apply(this,arguments);
     try{
       var u=arguments[0] instanceof Request?arguments[0].url:String(arguments[0]);
-      if(u.includes('/graphql/')){var d=await r.clone().json();processData(d);}
-    }catch(ex){}
+      allRequestCount++;
+      console.log('[Siftly] Fetch #'+allRequestCount+':',u.substring(0,100));
+      if(u.includes('/graphql/')||u.includes('i/api/graphql')||u.includes('/api/graphql')){
+        requestCount++;
+        console.log('[Siftly] >>> GraphQL request #'+requestCount);
+        var d=await r.clone().json();
+        processData(d);
+      }
+    }catch(ex){console.log('[Siftly] Error processing response:',ex);}
     return r;
   };
   var origOpen=XMLHttpRequest.prototype.open,origSend=XMLHttpRequest.prototype.send,xhrUrls=new WeakMap();
-  XMLHttpRequest.prototype.open=function(){xhrUrls.set(this,String(arguments[1]||''));return origOpen.apply(this,arguments);};
+  var xhrCount=0;
+  XMLHttpRequest.prototype.open=function(){
+    var url=String(arguments[1]||'');
+    xhrUrls.set(this,url);
+    xhrCount++;
+    console.log('[Siftly] XHR #'+xhrCount+':',url.substring(0,100));
+    return origOpen.apply(this,arguments);
+  };
   XMLHttpRequest.prototype.send=function(){
     var xhr=this,u=xhrUrls.get(xhr)||'';
-    if(u.includes('/graphql/')){xhr.addEventListener('load',function(){try{processData(JSON.parse(xhr.responseText));}catch(ex){}});}
+    if(u.includes('/graphql/')||u.includes('i/api/graphql')||u.includes('/api/graphql')){
+      console.log('[Siftly] >>> GraphQL XHR detected');
+      xhr.addEventListener('load',function(){try{processData(JSON.parse(xhr.responseText));}catch(ex){console.log('[Siftly] XHR parse error:',ex);}});
+    }
     return origSend.apply(this,arguments);
   };
   showToast('\u2705 Active! Scroll your '+label+' \u2014 counter updates above.','#1e1b4b');
@@ -251,6 +285,15 @@ const CONSOLE_SCRIPT = `(async function() {
         if (t.__typename === 'TweetWithVisibilityResults' || t.__typename === 'TweetWithVisibilityResult') t = t.tweet ?? t;
         addTweet(t);
       }
+    } else if (ic?.__typename === 'TimelineTimelineItem' || ic?.__typename === 'TimelineTweet') {
+      const tr = ic?.item_content?.itemContent?.tweet_results?.result;
+      if (tr) {
+        let tweet = tr;
+        if (tweet.__typename === 'TweetWithVisibilityResults' || tweet.__typename === 'TweetWithVisibilityResult') tweet = tweet.tweet ?? tweet;
+        addTweet(tweet);
+      }
+    } else if (e.legacy && e.rest_id) {
+      addTweet(e);
     }
     if (e.content?.items) e.content.items.forEach(i => processEntry({ content: i.item ?? i }));
   }
@@ -262,7 +305,12 @@ const CONSOLE_SCRIPT = `(async function() {
     return null;
   }
   function processData(d) {
+    console.log('[Siftly] Processing GraphQL response, keys:', Object.keys(d).slice(0, 10));
     const instr = findInstructions(d) ?? [];
+    console.log('[Siftly] Found instructions:', instr.length);
+    if (instr.length > 0) {
+      console.log('[Siftly] First instruction has entries:', instr[0]?.entries?.length ?? 0, 'moduleItems:', instr[0]?.moduleItems?.length ?? 0);
+    }
     instr.forEach(i => {
       (i.entries ?? []).forEach(processEntry);
       (i.moduleItems ?? []).forEach(processEntry);
@@ -339,29 +387,40 @@ const CONSOLE_SCRIPT = `(async function() {
   document.body.appendChild(btn);
   document.body.appendChild(autoBtn);
   const origFetch = window.fetch;
+  let requestCount = 0;
+  let allRequestCount = 0;
   window.fetch = async function(...args) {
     const r = await origFetch.apply(this, args);
     try {
       const u = args[0] instanceof Request ? args[0].url : String(args[0]);
-      if (u.includes('/graphql/')) {
+      allRequestCount++;
+      console.log('[Siftly] Fetch #' + allRequestCount + ':', u.substring(0, 100));
+      if (u.includes('/graphql/') || u.includes('i/api/graphql') || u.includes('/api/graphql')) {
+        requestCount++;
+        console.log('[Siftly] >>> GraphQL request #' + requestCount);
         const d = await r.clone().json();
         processData(d);
       }
-    } catch(e) {}
+    } catch(e) { console.log('[Siftly] Error processing response:', e); }
     return r;
   };
   const origOpen = XMLHttpRequest.prototype.open;
   const origSend = XMLHttpRequest.prototype.send;
   const xhrUrls = new WeakMap();
+  let xhrCount = 0;
   XMLHttpRequest.prototype.open = function(...args) {
-    xhrUrls.set(this, String(args[1] ?? ''));
+    const url = String(args[1] ?? '');
+    xhrUrls.set(this, url);
+    xhrCount++;
+    console.log('[Siftly] XHR #' + xhrCount + ':', url.substring(0, 100));
     return origOpen.apply(this, args);
   };
   XMLHttpRequest.prototype.send = function(...args) {
     const xhr = this, u = xhrUrls.get(xhr) ?? '';
-    if (u.includes('/graphql/')) {
+    if (u.includes('/graphql/') || u.includes('i/api/graphql') || u.includes('/api/graphql')) {
+      console.log('[Siftly] >>> GraphQL XHR detected');
       xhr.addEventListener('load', function() {
-        try { processData(JSON.parse(xhr.responseText)); } catch(e) {}
+        try { processData(JSON.parse(xhr.responseText)); } catch(e) { console.log('[Siftly] XHR parse error:', e); }
       });
     }
     return origSend.apply(this, args);
